@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+
+<html lang="vi">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Quản lý trạm sạc</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<style>
+
+body {
+
+ margin:0;
+
+ font-family:Arial,sans-serif;
+
+ background:#f2f4f7;
+
+}
+
+header {
+
+ background:#173b65;
+
+ color:white;
+
+ padding:16px;
+
+}
+
+header h2 {margin:0 0 6px}
+
+.toolbar {
+
+ background:white;
+
+ padding:12px;
+
+ display:flex;
+
+ flex-wrap:wrap;
+
+ gap:8px;
+
+}
+
+button {
+
+ background:#1769aa;
+
+ color:white;
+
+ border:0;
+
+ padding:10px 14px;
+
+ border-radius:6px;
+
+ cursor:pointer;
+
+}
+
+.stats {
+
+ display:flex;
+
+ gap:8px;
+
+ padding:10px;
+
+ flex-wrap:wrap;
+
+}
+
+.stat {
+
+ background:white;
+
+ padding:12px;
+
+ border-radius:8px;
+
+ flex:1;
+
+ min-width:75px;
+
+}
+
+.stat b {
+
+ display:block;
+
+ font-size:23px;
+
+ margin-top:7px;
+
+}
+
+#map {
+
+ height:60vh;
+
+ min-height:350px;
+
+}
+
+.panel {
+
+ background:white;
+
+ margin:10px;
+
+ padding:15px;
+
+ border-radius:8px;
+
+}
+
+input,select {
+
+ padding:10px;
+
+ border:1px solid #ccc;
+
+ border-radius:5px;
+
+ max-width:100%;
+
+}
+
+</style>
+
+</head>
+
+<body>
+
+<header>
+
+<h2>QUẢN LÝ TRẠM SẠC</h2>
+
+Theo dõi và xử lý lỗi trạm sạc
+
+</header>
+
+<div class="toolbar">
+
+<input type="file" id="excel" accept=".xlsx,.xls,.csv">
+
+<button onclick="clearData()">Xóa dữ liệu</button>
+
+</div>
+
+<div class="stats">
+
+<div class="stat">Tổng trạm<b id="total">0</b></div>
+
+<div class="stat">Chưa xử lý<b id="todo">0</b></div>
+
+<div class="stat">Đang xử lý<b id="doing">0</b></div>
+
+<div class="stat">Hoàn thành<b id="done">0</b></div>
+
+</div>
+
+<div id="map"></div>
+
+<div class="panel">
+
+<h3>Thông tin trạm</h3>
+
+<div id="detail">Chọn một trạm trên bản đồ.</div>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<script>
+
+const map = L.map('map').setView([17.48,106.6],7);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+
+ attribution:'© OpenStreetMap'
+
+}).addTo(map);
+
+let stations = JSON.parse(localStorage.getItem('stations') || '[]');
+
+let markers = [];
+
+let selected = null;
+
+function getValue(row, names) {
+
+ const keys = Object.keys(row);
+
+ for (const name of names) {
+
+  const key = keys.find(k => k.trim().toLowerCase() === name.toLowerCase());
+
+  if (key && row[key] !== '') return row[key];
+
+ }
+
+ return '';
+
+}
+
+function save() {
+
+ localStorage.setItem('stations',JSON.stringify(stations));
+
+ render();
+
+}
+
+function safe(value) {
+
+ return String(value ?? '').replace(/[&<>"']/g,c=>({
+
+ '&':'&amp;',
+
+ '<':'&lt;',
+
+ '>':'&gt;',
+
+ '"':'&quot;',
+
+ "'":'&#39;'
+
+ }[c]));
+
+}
+
+function render() {
+
+ markers.forEach(m=>map.removeLayer(m));
+
+ markers=[];
+
+ let todo=0,doing=0,done=0;
+
+ stations.forEach((s,i)=>{
+
+  if(s.status==='Đã hoàn thành') done++;
+
+  else if(s.status==='Đang xử lý') doing++;
+
+  else todo++;
+if(!Number.isFinite(s.lat)||!Number.isFinite(s.lng)) return;
+
+  const color=s.status==='Đã hoàn thành'?'green':
+
+  s.status==='Đang xử lý'?'orange':'red';
+
+  const marker=L.circleMarker([s.lat,s.lng],{
+
+   radius:9,
+
+   color:color,
+
+   fillColor:color,
+
+   fillOpacity:0.9
+
+  }).addTo(map);
+
+  marker.bindTooltip(String(s.code));
+
+  marker.on('click',()=>showDetail(i));
+
+  markers.push(marker);
+
+ });
+
+ document.getElementById('total').textContent=stations.length;
+
+ document.getElementById('todo').textContent=todo;
+
+ document.getElementById('doing').textContent=doing;
+
+ document.getElementById('done').textContent=done;
+
+}
+
+function showDetail(i) {
+
+ selected=i;
+
+ const s=stations[i];
+
+ document.getElementById('detail').innerHTML=`
+
+ <p><b>Mã trạm:</b> ${safe(s.code)}</p>
+
+ <p><b>Tên trạm:</b> ${safe(s.name)}</p>
+
+ <p><b>Địa chỉ:</b> ${safe(s.address)}</p>
+
+ <p><b>Tổng số trụ:</b> ${safe(s.poles)}</p>
+
+ <hr>
+
+ <b>Trạng thái xử lý</b><br><br>
+
+ <select id="status">
+
+ <option ${s.status==='Chưa xử lý'?'selected':''}>Chưa xử lý</option>
+
+ <option ${s.status==='Đang xử lý'?'selected':''}>Đang xử lý</option>
+
+ <option ${s.status==='Đã hoàn thành'?'selected':''}>Đã hoàn thành</option>
+
+ </select>
+
+ <br><br>
+
+ <b>Ghi chú kỹ thuật</b><br><br>
+
+ <input id="note" style="width:90%" value="${safe(s.note)}" placeholder="Nhập nội dung xử lý">
+
+ <br><br>
+
+ <button onclick="updateStation()">Lưu cập nhật</button>
+
+ <p>Ngày cập nhật: ${safe(s.updated || 'Chưa cập nhật')}</p>
+
+ `;
+
+}
+
+function updateStation() {
+
+ if(selected===null) return;
+
+ const s=stations[selected];
+
+ s.status=document.getElementById('status').value;
+
+ s.note=document.getElementById('note').value;
+
+ s.updated=new Date().toLocaleString('vi-VN');
+
+ save();
+
+ showDetail(selected);
+
+ alert('Đã lưu cập nhật trên thiết bị này!');
+
+}
+
+document.getElementById('excel').addEventListener('change',e=>{
+
+ const file=e.target.files[0];
+
+ if(!file) return;
+
+ const reader=new FileReader();
+
+ reader.onload=ev=>{
+
+  const workbook=XLSX.read(ev.target.result,{type:'array'});
+
+  const sheet=workbook.Sheets[workbook.SheetNames[0]];
+
+  const rows=XLSX.utils.sheet_to_json(sheet,{defval:''});
+
+  stations=rows.map(r=>{
+
+   const code=getValue(r,['mã trạm','ma tram']);
+
+   const old=stations.find(x=>String(x.code)===String(code));
+
+   return {
+
+    code:code,
+
+    name:getValue(r,['tên trạm','ten tram']),
+
+    address:getValue(r,['địa chỉ','dia chi']),
+
+    lat:Number(getValue(r,['Lat','Latitude'])),
+
+    lng:Number(getValue(r,['Long','Lng','Longitude'])),
+
+    poles:getValue(r,['Tổng số trụ','Tong so tru']),
+
+    status:old?.status || 'Chưa xử lý',
+
+    note:old?.note || '',
+
+    updated:old?.updated || ''
+
+   };
+
+  }).filter(s=>s.code);
+
+  save();
+
+  const valid=stations.filter(s=>
+
+   Number.isFinite(s.lat)&&Number.isFinite(s.lng)
+
+  );
+
+  if(valid.length) {
+
+   map.fitBounds(
+L.latLngBounds(valid.map(s=>[s.lat,s.lng])),
+
+    {padding:[20,20]}
+
+   );
+
+  }
+
+  alert('Đã nhập '+stations.length+' trạm!');
+
+ };
+
+ reader.readAsArrayBuffer(file);
+
+});
+
+function clearData() {
+
+ if(confirm('Bạn có chắc muốn xóa toàn bộ dữ liệu trạm?')) {
+
+  stations=[];
+
+  localStorage.removeItem('stations');
+
+  selected=null;
+
+  document.getElementById('detail').textContent='Chưa chọn trạm.';
+
+  render();
+
+ }
+
+}
+
+render();
+
+</script>
+
+</body>
+
+</html>
